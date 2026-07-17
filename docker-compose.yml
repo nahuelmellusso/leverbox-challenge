@@ -1,0 +1,138 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# leverbox-dev — docker-compose.yml
+#
+# This file lives in the leverbox-dev repository and orchestrates ALL services.
+# It reads variables from the .env file in the same directory, which is
+# created from .env.example by scripts/setup.sh.
+#
+# Repository layout expected at runtime:
+#   <parent>/
+#   ├── leverbox-backend/    ← Laravel app (../leverbox-backend)
+#   ├── leverbox-frontend/   ← Vue app     (../leverbox-frontend)
+#   └── leverbox-dev/        ← this repo   (.)
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Laravel Backend ──────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ../leverbox-backend
+      dockerfile: Dockerfile
+    container_name: leverbox_backend
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      # Bind-mount source so code changes are instant without rebuilds
+      - ../leverbox-backend:/var/www/html
+      # Named volume keeps vendor isolated from the host; Composer writes here
+      # on first start and the cache persists across container restarts
+      - vendor_data:/var/www/html/vendor
+    environment:
+      APP_NAME: Leverbox
+      APP_ENV: ${APP_ENV:-local}
+      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_URL: http://localhost:${BACKEND_PORT:-8000}
+      # DB_HOST must be the service name — Docker env vars override .env values
+      # because Laravel uses Dotenv::createImmutable()
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: ${MYSQL_DATABASE:-leverbox}
+      DB_USERNAME: ${MYSQL_USER:-leverbox}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-leverbox}
+      # Emit logs to stdout so `docker compose logs` picks them up
+      LOG_CHANNEL: stderr
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      # /up is Laravel's built-in health endpoint (registered in bootstrap/app.php)
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/up"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # Allow time for composer install + migrations on first start
+      start_period: 120s
+    restart: unless-stopped
+    networks:
+      - leverbox_net
+
+  # ── Vue 3 + Vite Frontend ─────────────────────────────────────────────────────
+  frontend:
+    build:
+      # Build context is the frontend repo root (contains the Dockerfile)
+      context: ../leverbox-frontend
+      dockerfile: Dockerfile
+    container_name: leverbox_frontend
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      # Bind-mount source so code changes trigger HMR without rebuilds
+      - ../leverbox-frontend:/app
+      # Named volume keeps node_modules inside the container — avoids
+      # OS/architecture mismatches with the host copy
+      - node_modules_data:/app/node_modules
+    environment:
+      # VITE_* vars are read from the process env by the Vite dev server at
+      # startup and become available in the browser as import.meta.env.VITE_*
+      # The URL must be host-accessible (localhost) because browsers resolve it
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    restart: unless-stopped
+    networks:
+      - leverbox_net
+
+  # ── MySQL 8 ───────────────────────────────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: leverbox_mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-leverbox}
+      MYSQL_USER: ${MYSQL_USER:-leverbox}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-leverbox}
+    ports:
+      # Expose to the host so GUI clients (TablePlus, DBeaver) can connect
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      # CMD-SHELL lets us expand the container env var $$MYSQL_ROOT_PASSWORD
+      # (double $ escapes the compose-level interpolation)
+      test: >
+        CMD-SHELL mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD
+        --silent
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - leverbox_net
+
+  # ── phpMyAdmin ────────────────────────────────────────────────────────────────
+  phpmyadmin:
+    image: phpmyadmin:latest
+    container_name: leverbox_phpmyadmin
+    ports:
+      - "${PMA_PORT:-8080}:80"
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: "3306"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - leverbox_net
+
+# ── Named Volumes ─────────────────────────────────────────────────────────────
+volumes:
+  mysql_data:         # MySQL data — survives `docker compose down`
+  vendor_data:        # Laravel Composer packages — avoids re-downloading on restart
+  node_modules_data:  # Vue npm packages — avoids re-installing on restart
+
+# ── Network ───────────────────────────────────────────────────────────────────
+networks:
+  leverbox_net:
+    driver: bridge

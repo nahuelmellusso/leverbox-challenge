@@ -1,0 +1,2 @@
+# Local environment — never commit this; .env.example is the committed template
+.env
