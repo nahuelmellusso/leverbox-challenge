@@ -13,7 +13,6 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
-
   # ── Laravel Backend ──────────────────────────────────────────────────────────
   backend:
     build:
@@ -21,7 +20,7 @@ services:
       dockerfile: Dockerfile
     container_name: leverbox_backend
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "${BACKEND_PORT:-8088}:8000"
     volumes:
       # Bind-mount source so code changes are instant without rebuilds
       - ../leverbox-backend:/var/www/html
@@ -32,7 +31,7 @@ services:
       APP_NAME: Leverbox
       APP_ENV: ${APP_ENV:-local}
       APP_DEBUG: ${APP_DEBUG:-true}
-      APP_URL: http://localhost:${BACKEND_PORT:-8000}
+      APP_URL: http://localhost:${BACKEND_PORT:-8088}
       # DB_HOST must be the service name — Docker env vars override .env values
       # because Laravel uses Dotenv::createImmutable()
       DB_CONNECTION: mysql
@@ -48,7 +47,7 @@ services:
         condition: service_healthy
     healthcheck:
       # /up is Laravel's built-in health endpoint (registered in bootstrap/app.php)
-      test: ["CMD", "curl", "-sf", "http://localhost:8000/up"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8088/up"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -77,7 +76,7 @@ services:
       # VITE_* vars are read from the process env by the Vite dev server at
       # startup and become available in the browser as import.meta.env.VITE_*
       # The URL must be host-accessible (localhost) because browsers resolve it
-      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+      VITE_API_URL: ${VITE_API_URL:-http://localhost8088}
     restart: unless-stopped
     networks:
       - leverbox_net
@@ -97,11 +96,17 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      # CMD-SHELL lets us expand the container env var $$MYSQL_ROOT_PASSWORD
-      # (double $ escapes the compose-level interpolation)
-      test: >
-        CMD-SHELL mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD
-        --silent
+      test:
+        [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "localhost",
+          "-uroot",
+          "-prootpassword",
+          "--silent",
+        ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -128,9 +133,9 @@ services:
 
 # ── Named Volumes ─────────────────────────────────────────────────────────────
 volumes:
-  mysql_data:         # MySQL data — survives `docker compose down`
-  vendor_data:        # Laravel Composer packages — avoids re-downloading on restart
-  node_modules_data:  # Vue npm packages — avoids re-installing on restart
+  mysql_data: # MySQL data — survives `docker compose down`
+  vendor_data: # Laravel Composer packages — avoids re-downloading on restart
+  node_modules_data: # Vue npm packages — avoids re-installing on restart
 
 # ── Network ───────────────────────────────────────────────────────────────────
 networks:
